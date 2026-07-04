@@ -1,0 +1,15 @@
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+.terraform.lock.hcl
+terraform.tfvars
+crash.log
+crash.*.log
+
+# Jenkins/local
+.env
+*.log
+
+# Mac
+.DS_Store
