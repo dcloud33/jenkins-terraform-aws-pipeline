@@ -1,100 +1,111 @@
 pipeline {
     agent any
 
-    parameters {
-        choice(
-            name: 'ACTION',
-            choices: ['plan', 'apply', 'destroy'],
-            description: 'Choose Terraform action'
-        )
-    }
-
     environment {
-        TF_DIR = 'terraform'
-        AWS_DEFAULT_REGION = 'us-east-1'
+        AWS_REGION = 'us-east-1'
     }
 
     stages {
-        stage('Checkout GitHub Repo') {
+        stage('Set AWS Credentials') {
             steps {
-                checkout scm
-            }
-        }
-
-        stage('Terraform Format Check') {
-            steps {
-                dir("${TF_DIR}") {
-                    sh 'terraform fmt -check -recursive'
+                withCredentials([[
+                    $class: 'AmazonWebServicesCredentialsBinding',
+                    credentialsId: 'jenkins_test001'
+                ]]) {
+                    sh '''
+                        echo "Checking AWS identity..."
+                        aws sts get-caller-identity
+                    '''
                 }
             }
         }
 
-        stage('Terraform Init') {
+        // stage('Checkout Code') {
+        //     steps {
+        //         git branch: 'main', url: 'https://github.com/dcloud33/jenkins-s3-test.git'
+        //     }
+        // }
+
+        stage('Initialize Terraform') {
             steps {
-                dir("${TF_DIR}") {
-                    sh 'terraform init'
+                withCredentials([[
+                    $class: 'AmazonWebServicesCredentialsBinding',
+                    credentialsId: 'jenkins_test001'
+                ]]) {
+                    sh '''
+                        terraform init
+                    '''
                 }
             }
         }
 
-        stage('Terraform Validate') {
+        stage('Validate Terraform') {
             steps {
-                dir("${TF_DIR}") {
-                    sh 'terraform validate'
+                timeout(time: 2, unit: 'MINUTES') {
+                    sh '''
+                        echo "Running terraform validate..."
+                        terraform validate
+                        echo "Terraform validate completed."
+                    '''
                 }
             }
         }
 
-        stage('Terraform Plan') {
-            when {
-                anyOf {
-                    expression { params.ACTION == 'plan' }
-                    expression { params.ACTION == 'apply' }
-                }
-            }
+        stage('Plan Terraform') {
             steps {
-                dir("${TF_DIR}") {
-                    sh 'terraform plan -out=tfplan'
-                }
-            }
-        }
-
-        stage('Manual Approval Before Apply') {
-            when {
-                expression { params.ACTION == 'apply' }
-            }
-            steps {
-                input message: 'Approve Terraform apply?', ok: 'Apply'
-            }
-        }
-
-        stage('Terraform Apply') {
-            when {
-                expression { params.ACTION == 'apply' }
-            }
-            steps {
-                dir("${TF_DIR}") {
-                    sh 'terraform apply -auto-approve tfplan'
+                withCredentials([[
+                    $class: 'AmazonWebServicesCredentialsBinding',
+                    credentialsId: 'jenkins_test001'
+                ]]) {
+                    sh '''
+                        terraform plan -out=tfplan
+                    '''
                 }
             }
         }
 
-        stage('Manual Approval Before Destroy') {
-            when {
-                expression { params.ACTION == 'destroy' }
-            }
+        stage('Apply Terraform') {
             steps {
-                input message: 'Are you sure you want to destroy the infrastructure?', ok: 'Destroy'
+                input message: 'Approve Terraform Apply?', ok: 'Deploy'
+
+                withCredentials([[
+                    $class: 'AmazonWebServicesCredentialsBinding',
+                    credentialsId: 'jenkins_test001'
+                ]]) {
+                    sh '''
+                        terraform apply tfplan
+                    '''
+                }
             }
         }
 
-        stage('Terraform Destroy') {
-            when {
-                expression { params.ACTION == 'destroy' }
-            }
+        stage('Optional Destroy') {
             steps {
-                dir("${TF_DIR}") {
-                    sh 'terraform destroy -auto-approve'
+                script {
+                    def destroyChoice = input(
+                        message: 'Do you want to run terraform destroy?',
+                        ok: 'Submit',
+                        parameters: [
+                            choice(
+                                name: 'DESTROY',
+                                choices: ['no', 'yes'],
+                                description: 'Select yes to destroy resources'
+                            )
+                        ]
+                    )
+
+                    if (destroyChoice == 'yes') {
+                        withCredentials([[
+                            $class: 'AmazonWebServicesCredentialsBinding',
+                            credentialsId: 'jenkins_test001'
+                        ]]) {
+                            sh '''
+                                terraform destroy
+                            '''
+                        }
+                    } else {
+                        echo 'Skipping destroy'
+                    }
                 }
             }
         }
@@ -102,11 +113,10 @@ pipeline {
 
     post {
         success {
-            echo 'Terraform pipeline completed successfully.'
+            echo 'Terraform deployment completed successfully!'
         }
-
         failure {
-            echo 'Terraform pipeline failed. Check the Jenkins console logs.'
+            echo 'Terraform deployment failed!'
         }
     }
 }
