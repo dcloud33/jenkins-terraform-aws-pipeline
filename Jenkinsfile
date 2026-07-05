@@ -3,6 +3,7 @@ pipeline {
 
     environment {
         AWS_REGION = 'us-east-1'
+        TF_DIR = 'terraform'
     }
 
     stages {
@@ -20,11 +21,20 @@ pipeline {
             }
         }
 
-        // stage('Checkout Code') {
-        //     steps {
-        //         git branch: 'main', url: 'https://github.com/dcloud33/jenkins-s3-test.git'
-        //     }
-        // }
+        stage('Check Workspace') {
+            steps {
+                sh '''
+                    echo "Current directory:"
+                    pwd
+
+                    echo "Files in repo root:"
+                    ls -la
+
+                    echo "Terraform files found:"
+                    find . -name "*.tf"
+                '''
+            }
+        }
 
         stage('Initialize Terraform') {
             steps {
@@ -33,7 +43,7 @@ pipeline {
                     credentialsId: 'jenkins_test001'
                 ]]) {
                     sh '''
-                        terraform init
+                        terraform -chdir=$TF_DIR init
                     '''
                 }
             }
@@ -44,7 +54,7 @@ pipeline {
                 timeout(time: 2, unit: 'MINUTES') {
                     sh '''
                         echo "Running terraform validate..."
-                        terraform validate
+                        terraform -chdir=$TF_DIR validate
                         echo "Terraform validate completed."
                     '''
                 }
@@ -58,7 +68,7 @@ pipeline {
                     credentialsId: 'jenkins_test001'
                 ]]) {
                     sh '''
-                        terraform plan -out=tfplan
+                        terraform -chdir=$TF_DIR plan -out=tfplan
                     '''
                 }
             }
@@ -73,7 +83,7 @@ pipeline {
                     credentialsId: 'jenkins_test001'
                 ]]) {
                     sh '''
-                        terraform apply tfplan
+                        terraform -chdir=$TF_DIR apply tfplan
                     '''
                 }
             }
@@ -100,7 +110,7 @@ pipeline {
                             credentialsId: 'jenkins_test001'
                         ]]) {
                             sh '''
-                                terraform destroy
+                                terraform -chdir=$TF_DIR destroy -auto-approve
                             '''
                         }
                     } else {
